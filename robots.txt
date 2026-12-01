@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://garvitsurana271.github.io/stambha/sitemap.xml
