@@ -59,7 +59,132 @@ pub struct Host {
     pub codec_failures: Vec<CodecFailure>,
     pub discovery_error: Option<audio::Error>,
 }
+/// The analog output the guest's audio plays on: a running playback
+/// stream bound to one codec's pin.
+#[derive(Clone, Copy, Debug)]
+pub struct Playback {
+    pub stream: hda::StreamId,
+    pub codec: u8,
+    pub pin: u8,
+    pub converter: u8,
+    pub device: hda::PinDevice,
+    pub connection: hda::PinConnection,
+    /// The ring's bytes.
+    pub ring: usize,
+}
+
+/// How much a pin is preferred as the one output a single stream plays
+/// on, lowest first, as Linux's auto-parser takes its primary outputs
+/// (`sound/hda/common/auto_parser.c` `snd_hda_parse_pin_defcfg`): line-outs,
+/// then speakers, then headphones. A PC's rear line-out is where its
+/// speakers are plugged; a laptop has no line-out, and its speakers come
+/// before its headphone jack. A pin cabled to a jack comes before one
+/// firmware calls fixed but unconnected (`PinConnection::None` pins are
+/// not endpoints at all).
+pub fn output_rank(configuration: hda::PinConfiguration) -> u8 {
+    let device = match configuration.device() {
+        hda::PinDevice::LineOut => 0,
+        hda::PinDevice::Speaker => 2,
+        _ => 4,
+    };
+    let connection = match configuration.connection() {
+        hda::PinConnection::Jack | hda::PinConnection::Fixed => 0,
+        _ => 1,
+    };
+    device + connection
+}
+
 impl Host {
+    /// Start a playback stream of `format` on the best analog output
+    /// ([`output_rank`]) of the first codec whose setup succeeded, its ring
+    /// silent: `periods` descriptors of `period_bytes`. The stream runs from
+    /// here; [`Self::write_playback`] keeps it fed.
+    pub fn start_playback(
+        &mut self,
+        format: audio::PcmFormat,
+        period_bytes: usize,
+        periods: usize,
+    ) -> Result<Playback, RetirementError> {
+        let chosen = self
+            .codecs
+            .iter()
+            .filter(|codec| codec.setup.is_ok())
+            .find_map(|codec| {
+                let endpoints = codec
+                    .graph
+                    .analog_endpoints(audio::Direction::Playback, format)
+                    .ok()?;
+                let endpoint = endpoints
+                    .into_iter()
+                    .enumerate()
+                    .min_by_key(|(order, endpoint)| (output_rank(endpoint.configuration), *order))?
+                    .1;
+                Some((codec.graph.clone(), endpoint))
+            })
+            .ok_or(RetirementError::Controller(
+                audio::Error::UnsupportedTopology,
+            ))?;
+        let (graph, endpoint) = chosen;
+        let device = endpoint.configuration.device();
+        let silence = alloc::vec![0; period_bytes * periods];
+        let stream = self.owner.with_controller(|controller, dma| {
+            let stream = controller.allocate_stream(
+                audio::Direction::Playback,
+                format,
+                period_bytes,
+                periods,
+                dma,
+            )?;
+            controller.write_pcm(stream, 0, &silence)?;
+            controller.configure_analog_route(
+                &graph,
+                &endpoint.route,
+                stream,
+                0,
+                hda::PinOptions::Playback {
+                    headphone: device == hda::PinDevice::Headphone,
+                    eapd: None,
+                },
+            )?;
+            controller.start(stream)?;
+            Ok(stream)
+        })?;
+        Ok(Playback {
+            stream,
+            codec: graph.address,
+            pin: endpoint.route.pin(),
+            converter: endpoint.route.converter(),
+            device,
+            connection: endpoint.configuration.connection(),
+            ring: silence.len(),
+        })
+    }
+
+    /// Where the controller reads `playback`'s ring now, and whether its
+    /// stream still runs; a DMA fault stops it and is returned.
+    pub fn playback_position(&mut self, playback: &Playback) -> Result<usize, RetirementError> {
+        self.owner.with_controller(|controller, _| {
+            let status = controller.status(playback.stream)?;
+            if !status.running {
+                return Err(audio::Error::StreamStopped);
+            }
+            Ok(status.position_bytes as usize)
+        })
+    }
+
+    /// Write `bytes` into `playback`'s running ring from `offset`, ahead of
+    /// the controller (`hda::Controller::write_running_pcm`).
+    pub fn write_playback(
+        &mut self,
+        playback: &Playback,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), RetirementError> {
+        self.owner.with_controller(|controller, _| {
+            controller.write_running_pcm(playback.stream, offset, bytes)
+        })
+    }
+
     /// Explicit one-shot hardware/root/lease/Attachment/mapping retirement.
     /// Failure and unwind keep the complete graph and permanently close entry.
     pub fn shutdown(&mut self) -> Result<(), RetirementError> {

@@ -172,6 +172,7 @@ impl AppleDevices {
             disks,
             network,
             bluetooth,
+            audio,
             system_control,
             trackpad,
         } = cables;
@@ -189,6 +190,7 @@ impl AppleDevices {
         }
         let extras = usize::from(network.is_some())
             + usize::from(bluetooth.is_some())
+            + usize::from(audio)
             + usize::from(trackpad.is_some());
         if 1 + extras + disks.len() > hub::MAX_PORTS {
             return Err(refuse!("the native hub has seven ports"));
@@ -216,6 +218,7 @@ impl AppleDevices {
                 .map(|config| Trackpad::new(config, &crate::usb::trackpad::serial(self.ecid))),
             network,
             bluetooth: bluetooth.map(|kind| bluetooth_function(kind, self.ecid)),
+            audio: audio.then(Audio::new),
             disks,
             touch_dropped: 0,
         };
@@ -248,6 +251,30 @@ impl AppleDevices {
     pub fn network_deliver_owned(&mut self, frame: Vec<u8>) -> Result<()> {
         self.usb_network()?.deliver_owned(frame);
         Ok(())
+    }
+
+    fn usb_audio(&mut self) -> Option<&mut Audio> {
+        self.usb_masters
+            .iter_mut()
+            .find_map(|master| master.peripheral.as_mut()?.ports.audio.as_mut())
+    }
+
+    /// The guest's speaker's stream setting, mute, volume and counters;
+    /// `None` without one.
+    pub fn audio_status(&mut self) -> Option<UsbAudioStatus> {
+        self.usb_audio().map(|audio| audio.status())
+    }
+
+    /// Whether the guest streams to its speaker: it selected a streaming
+    /// setting, and the host should play what it sends.
+    pub fn audio_streaming(&mut self) -> bool {
+        self.usb_audio().is_some_and(|audio| audio.streaming())
+    }
+
+    /// Move up to `out.len()` of the frames the guest sent its speaker to
+    /// `out`, its mute and volume applied; the number moved, 0 without one.
+    pub fn audio_take(&mut self, out: &mut [[i32; 2]]) -> usize {
+        self.usb_audio().map_or(0, |audio| audio.take(out))
     }
 
     fn usb_bluetooth(&mut self) -> Option<&mut Hci> {

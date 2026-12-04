@@ -61,6 +61,7 @@ pub mod gpu_status;
 pub mod gpu_step;
 pub mod gpu_triage;
 pub mod guarded_stacks;
+pub mod guest_audio;
 pub mod guest_bluetooth;
 pub mod guest_screen;
 pub mod guest_session;

@@ -386,6 +386,17 @@ pub(super) fn configure(environment: &Environment<'_>, command: &Request) -> Res
             }
         )?;
     }
+    if let Some(on) = command.audio {
+        record.guest_audio = on;
+        writeln!(
+            text,
+            "  audio          {}",
+            match on {
+                true => "on: macOS plays on this PC's built-in audio (experimental)",
+                false => "off",
+            }
+        )?;
+    }
     match command.chooser_timeout {
         Some(super::command::Wait::Seconds(seconds)) => {
             record.chooser_timeout = Some(seconds);

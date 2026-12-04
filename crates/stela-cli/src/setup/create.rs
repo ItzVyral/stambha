@@ -727,6 +727,7 @@ pub(super) fn plan(
         media: Vec::new(),
         verify_on_read: command.verify_on_read,
         profile: command.profile,
+        guest_audio: false,
         install_image: command.install_image,
         replacing: None,
         medium_checked: None,

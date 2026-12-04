@@ -81,7 +81,7 @@ pub(super) struct Inputs<R, T> {
     pub bar: Bar,
     pub original_users: Option<OriginalUsers>,
 }
-struct Shared<R>(Rc<RefCell<R>>);
+pub(super) struct Shared<R>(Rc<RefCell<R>>);
 impl<R> Clone for Shared<R> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -361,6 +361,33 @@ impl<R: NativeRegisters, T: audio::Timer + Clone> Native<R, T> {
             return Err(self.error.unwrap_or(Error::Terminal));
         }
         Ok(())
+    }
+    /// Run `operation` on the active controller with its DMA allocator,
+    /// for an owner that streams through it after discovery (the guest's
+    /// audio output). A refused operation leaves the controller as the
+    /// protocol core leaves it; the owner stays active, as the core's own
+    /// `NeedsReset` and poisoned streams keep a failed stream from running.
+    pub(super) fn with_controller<X>(
+        &mut self,
+        operation: impl FnOnce(
+            &mut Core<R, T>,
+            &mut dyn crate::bus::dma::DmaAllocator,
+        ) -> Result<X, audio::Error>,
+    ) -> Result<X, Error> {
+        self.admit()?;
+        let r = self.owner.resources();
+        let (Some(controller), Some(dma)) = (r.controller.as_mut(), r.dma.as_mut()) else {
+            return Err(Error::Terminal);
+        };
+        let mut allocator = RecordingAllocator {
+            inner: dma,
+            failure: None,
+        };
+        operation(controller, &mut allocator).map_err(|error| {
+            allocator
+                .failure
+                .map_or(Error::Controller(error), Error::Allocation)
+        })
     }
     pub fn discover_and_setup(&mut self) -> Result<Discovery, Error> {
         self.admit()?;

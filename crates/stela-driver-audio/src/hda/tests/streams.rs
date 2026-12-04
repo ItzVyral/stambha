@@ -423,3 +423,56 @@ fn bandwidth_reserved_before_allocation() {
         })
     );
 }
+
+#[test]
+fn a_running_ring_takes_pcm_ahead_of_its_position_and_refuses_the_position() {
+    let mut fixture = Fixture::new();
+    let model = Model::new(16);
+    let mut controller = create(&model, &mut fixture, config()).unwrap();
+    let id = controller
+        .allocate_stream(Direction::Playback, pcm(), 128, 4, &mut fixture.allocator)
+        .unwrap();
+    assert_eq!(
+        controller.write_running_pcm(id, 128, &[0; 4]),
+        Err(Error::StreamStopped)
+    );
+    controller.write_pcm(id, 0, &[0; 512]).unwrap();
+    controller.start(id).unwrap();
+    // The span that holds the position, at 0, is refused whole.
+    assert_eq!(
+        controller.write_running_pcm(id, 384, &[7; 256]),
+        Err(Error::PlaybackUnderrun)
+    );
+    assert_eq!(
+        controller.write_running_pcm(id, 2, &[7; 4]),
+        Err(Error::InvalidBuffer)
+    );
+    assert_eq!(
+        controller.write_running_pcm(id, 512, &[7; 4]),
+        Err(Error::InvalidBuffer)
+    );
+    let fresh: Vec<u8> = (0..256).map(|index| index as u8 | 1).collect();
+    controller.write_running_pcm(id, 128, &fresh).unwrap();
+    model.borrow_mut().dma_step_bytes = 128;
+    advance(&model, 4);
+    controller.stop(id).unwrap();
+    let played = model.borrow().playback.clone();
+    assert!(played.len() >= 384);
+    assert_eq!(&played[..128], &[0; 128]);
+    assert_eq!(&played[128..384], &fresh[..]);
+}
+
+#[test]
+fn a_capture_stream_takes_no_running_pcm() {
+    let mut fixture = Fixture::new();
+    let model = Model::new(16);
+    let mut controller = create(&model, &mut fixture, config()).unwrap();
+    let id = controller
+        .allocate_stream(Direction::Capture, pcm(), 128, 2, &mut fixture.allocator)
+        .unwrap();
+    controller.start(id).unwrap();
+    assert_eq!(
+        controller.write_running_pcm(id, 128, &[0; 4]),
+        Err(Error::InvalidStream)
+    );
+}

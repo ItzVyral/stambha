@@ -23,6 +23,7 @@ pub use crate::pmu::{RtcAnchor, RtcEpoch};
 use crate::usb::trackpad::Trackpad;
 use crate::usb::{
     Function, Speed,
+    audio::Audio,
     ecm::Ecm,
     hci::Hci,
     hid::Peripheral,
@@ -32,6 +33,7 @@ use crate::usb::{
     trackpad,
 };
 pub use crate::usb::{
+    audio::Status as UsbAudioStatus,
     ecm::Counters as UsbNetworkCounters,
     hci::{
         Counters as UsbBluetoothCounters, Outbound, Traced as UsbBluetoothTrace,
@@ -397,6 +399,9 @@ pub struct UsbCables {
     pub network: Option<Mac>,
     /// A USB Bluetooth controller.
     pub bluetooth: Option<UsbBluetooth>,
+    /// A USB Audio Class 2 speaker (`crate::usb::audio`), whose audio the
+    /// owner plays on the host.
+    pub audio: bool,
     /// The keyboard also has a HID System Control interface, for the
     /// host's request that the guest sleep ([`AppleDevices::system_sleep`]).
     pub system_control: bool,
@@ -423,16 +428,21 @@ pub enum UsbBluetooth {
 
 impl UsbCables {
     /// The disks the hub has ports for beside the keyboard and pointer and,
-    /// with `network`, `bluetooth` and `trackpad`, the Ethernet adapter,
-    /// Bluetooth controller and trackpad.
-    pub const fn disk_ports(network: bool, bluetooth: bool, trackpad: bool) -> usize {
-        hub::MAX_PORTS - 1 - network as usize - bluetooth as usize - trackpad as usize
+    /// with `network`, `bluetooth`, `audio` and `trackpad`, the Ethernet
+    /// adapter, Bluetooth controller, speaker and trackpad.
+    pub const fn disk_ports(network: bool, bluetooth: bool, audio: bool, trackpad: bool) -> usize {
+        hub::MAX_PORTS
+            - 1
+            - network as usize
+            - bluetooth as usize
+            - audio as usize
+            - trackpad as usize
     }
 }
 
 /// The functions on the native hub's ports: the keyboard and pointer on
-/// port 1, then the Ethernet adapter and Bluetooth controller when there
-/// are any, then one mass storage device per host disk, then the trackpad
+/// port 1, then the Ethernet adapter, Bluetooth controller and speaker when
+/// there are any, then one mass storage device per host disk, then the trackpad
 /// when there is one, last so the others keep the ports they have without
 /// it.
 struct Attachments {
@@ -442,6 +452,7 @@ struct Attachments {
     trackpad: Option<Trackpad>,
     network: Option<Ecm>,
     bluetooth: Option<Hci>,
+    audio: Option<Audio>,
     disks: Vec<MassStorage>,
     /// Touch frames that came with no trackpad to take them.
     touch_dropped: u64,
@@ -476,6 +487,7 @@ impl hub::Ports for Attachments {
         1 + usize::from(self.has_trackpad())
             + usize::from(self.network.is_some())
             + usize::from(self.bluetooth.is_some())
+            + usize::from(self.audio.is_some())
             + self.disks.len()
     }
     fn speed(&self, port: usize) -> Speed {
@@ -495,10 +507,12 @@ impl hub::Ports for Attachments {
         let trackpad = core::iter::empty::<&mut dyn Function>();
         let network = self.network.iter_mut().map(|f| f as &mut dyn Function);
         let bluetooth = self.bluetooth.iter_mut().map(|f| f as &mut dyn Function);
+        let audio = self.audio.iter_mut().map(|f| f as &mut dyn Function);
         let disks = self.disks.iter_mut().map(|f| f as &mut dyn Function);
         let mut functions = input
             .chain(network)
             .chain(bluetooth)
+            .chain(audio)
             .chain(disks)
             .chain(trackpad);
         functions.nth(port).expect("a port of the hub's count")
@@ -511,10 +525,12 @@ impl hub::Ports for Attachments {
         let trackpad = core::iter::empty::<&dyn Function>();
         let network = self.network.iter().map(|f| f as &dyn Function);
         let bluetooth = self.bluetooth.iter().map(|f| f as &dyn Function);
+        let audio = self.audio.iter().map(|f| f as &dyn Function);
         let disks = self.disks.iter().map(|f| f as &dyn Function);
         let mut functions = input
             .chain(network)
             .chain(bluetooth)
+            .chain(audio)
             .chain(disks)
             .chain(trackpad);
         functions.nth(port).expect("a port of the hub's count")

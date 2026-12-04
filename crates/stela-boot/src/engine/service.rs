@@ -31,7 +31,8 @@
 //! waited; a wait that began before the part is the turn's, in one
 //! `HOST SERVICE LATE` line.
 use super::{
-    bluetooth, host, input, install_progress, network, nor, output, parallel, power, restore, usb,
+    audio, bluetooth, host, input, install_progress, network, nor, output, parallel, power,
+    restore, usb,
 };
 use alloc::{format, string::String};
 use core::{
@@ -118,9 +119,10 @@ const INPUTS: usize = 0;
 const LOGS: usize = 1;
 const NETWORK: usize = 2;
 const BLUETOOTH: usize = 3;
-const NOR: usize = 4;
-const RESTORE: usize = 5;
-const TURN_PARTS: usize = 6;
+const AUDIO: usize = 4;
+const NOR: usize = 5;
+const RESTORE: usize = 6;
+const TURN_PARTS: usize = 7;
 
 /// The host interfaces the service owns for the whole run.
 pub(super) struct Service {
@@ -129,6 +131,7 @@ pub(super) struct Service {
     input: Option<input::HostInput>,
     usb: Option<usb::HostUsb>,
     bluetooth: Option<bluetooth::HostBluetooth>,
+    audio: Option<audio::HostAudio>,
     network: Option<network::GuestNetwork>,
     nor: Option<nor::HostNor>,
     power: power::HostPowerControl,
@@ -147,11 +150,13 @@ pub(super) struct Service {
 }
 
 /// The host's keyboards and pointers, the USB controllers new ones arrive
-/// on, and the Bluetooth controller behind the guest's.
+/// on, the Bluetooth controller behind the guest's, and the audio
+/// controller its speaker plays on.
 pub(super) struct Peripherals {
     pub input: Option<input::HostInput>,
     pub usb: Option<usb::HostUsb>,
     pub bluetooth: Option<bluetooth::HostBluetooth>,
+    pub audio: Option<audio::HostAudio>,
 }
 
 impl Service {
@@ -162,6 +167,7 @@ impl Service {
             input,
             usb,
             bluetooth,
+            audio,
         }: Peripherals,
         network: Option<network::GuestNetwork>,
         nor: Option<nor::HostNor>,
@@ -177,6 +183,7 @@ impl Service {
             input,
             usb,
             bluetooth,
+            audio,
             network,
             nor,
             power,
@@ -251,6 +258,7 @@ impl Service {
             input,
             usb,
             bluetooth,
+            audio,
             network,
             nor,
             power,
@@ -458,6 +466,10 @@ impl Service {
             }
             lap.part(Part::Bluetooth);
         }
+        if let Some(audio) = audio.as_mut().filter(|_| due(AUDIO, true, &mut turn)) {
+            audio.turn(devices, host::fresh_counter(), host::COUNTER_HZ);
+            lap.part(Part::Audio);
+        }
         if due(NOR, true, &mut turn) {
             let mut drivers = String::new();
             if let Some(nor) = nor {
@@ -565,12 +577,14 @@ enum Part {
     Input,
     Network,
     Bluetooth,
+    /// The guest's speaker on the host's audio controller.
+    Audio,
     /// The NOR's stores and the power button.
     Nor,
     Log,
 }
 
-const PARTS: usize = 8;
+const PARTS: usize = 9;
 const NAMES: [&str; PARTS] = [
     "read",
     "restore",
@@ -578,6 +592,7 @@ const NAMES: [&str; PARTS] = [
     "input",
     "network",
     "bluetooth",
+    "audio",
     "nor",
     "log",
 ];

@@ -685,6 +685,18 @@ fn the_bluetooth_lend_round_trips_and_is_off_by_default() {
     assert_eq!(options.to_string(), line);
 }
 
+/// The guest's audio is off unless asked for, and its flag keeps its
+/// place after Bluetooth's.
+#[test]
+fn the_guest_audio_round_trips_and_is_off_by_default() {
+    assert!(!System::default().guest_audio);
+    assert!(!round_trip("--system --input").guest_audio);
+    let line = format!("--system --storage {DISK} --input {BLUETOOTH_LEND} {GUEST_AUDIO}");
+    let options = round_trip(&line);
+    assert!(options.guest_audio && options.bluetooth_lend);
+    assert_eq!(options.to_string(), line);
+}
+
 #[test]
 fn hle_flags_round_trip_and_refuse_unknown_ids() {
     use stela_engine::hle::Id;

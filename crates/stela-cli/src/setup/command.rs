@@ -622,6 +622,10 @@ pub(crate) struct Settings {
     /// Turn the engine profile on or off for every startup choice.
     #[arg(long, value_name = "on|off", value_parser = clap::builder::BoolishValueParser::new(), hide = true)]
     profile: Option<bool>,
+    /// Play macOS's sound on this PC's built-in audio (HD Audio), through a
+    /// USB speaker macOS sees (experimental)
+    #[arg(long, value_name = "on|off", value_parser = clap::builder::BoolishValueParser::new(), verbatim_doc_comment)]
+    audio: Option<bool>,
 }
 
 impl Settings {
@@ -632,6 +636,7 @@ impl Settings {
             chooser_timeout: self.chooser_timeout,
             profile: self.profile == Some(true),
             no_profile: self.profile == Some(false),
+            audio: self.audio,
             ..self.stick.request(Action::Configure)
         };
         self.wifi.apply(&mut request);

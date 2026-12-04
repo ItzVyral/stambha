@@ -1911,9 +1911,10 @@ pub unsafe fn open(
             ));
         }
     }
-    // HD Audio controllers stay attached for the boot; no guest audio device
-    // consumes them yet.
-    Vec::leak(core::mem::take(&mut devices.hda_hosts));
+    // HD Audio controllers stay attached for the boot; the guest's speaker
+    // takes one with `--guest-audio`, and the rest stay idle
+    // (`super::audio::HostAudio::first`).
+    let audio = core::mem::take(&mut devices.hda_hosts);
     // A USB device can connect, train its link and answer its first
     // commands after its controller's start looked at the ports: the
     // partitions this boot needs are waited for while the USB hosts report
@@ -2381,6 +2382,7 @@ pub unsafe fn open(
         inputs,
         links,
         network_account,
+        audio,
         bluetooth: super::bluetooth::HostBluetooth::first(
             core::mem::take(&mut devices.bluetooth),
             core::mem::take(&mut devices.pcie_bluetooth),
@@ -2810,6 +2812,9 @@ pub struct Opened {
     pub network_account: alloc::vec::Vec<alloc::string::String>,
     /// The host's Bluetooth controller, for the guest's.
     pub bluetooth: Option<super::bluetooth::HostBluetooth>,
+    /// The host's HD Audio controllers probe attached, for the guest's
+    /// speaker (`--guest-audio`); leaked for the boot when unused.
+    pub audio: alloc::vec::Vec<stela_drivers::probe::native::hda::Host>,
     /// The display controllers probe left for their own drivers.
     pub gpus: alloc::vec::Vec<stela_drivers::gpu::Adapter>,
     /// Each display controller's ACPI companion path, where probe found one.

@@ -536,6 +536,8 @@ pub(crate) struct Request {
     new_ecid: bool,
     profile: bool,
     no_profile: bool,
+    /// `settings --audio on|off`: the guest's speaker on the PC's audio.
+    audio: Option<bool>,
     verify_on_read: bool,
     install_volume: Option<PathBuf>,
     default_install: Option<String>,

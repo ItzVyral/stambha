@@ -32,6 +32,7 @@ fn attachments(trackpad: bool, network: bool, bluetooth: bool) -> Attachments {
             Ecm::with_model(Mac([2, 0, 0, 0, 0, 1]), crate::usb::ecm::Model::Ncm).unwrap()
         }),
         bluetooth: bluetooth.then(Hci::new),
+        audio: None,
         disks: Vec::new(),
         touch_dropped: 0,
     }
@@ -63,11 +64,11 @@ fn trackpad_cabled_on_full_speed_port() {
     assert_eq!((alone.count(), alone.speed(1)), (2, Speed::Full));
     assert_eq!(vendor(alone.function(1)), 0x05ac);
     assert_eq!(
-        UsbCables::disk_ports(true, true, true),
-        UsbCables::disk_ports(true, true, false) - 1
+        UsbCables::disk_ports(true, true, false, true),
+        UsbCables::disk_ports(true, true, false, false) - 1
     );
     assert_eq!(
-        UsbCables::disk_ports(false, false, true),
+        UsbCables::disk_ports(false, false, false, true),
         hub::MAX_PORTS - 2
     );
 }
@@ -83,10 +84,13 @@ fn no_flag_no_port() {
     assert_eq!(vendor(ports.function(0)), 0x1209);
     assert_ne!(vendor(ports.function(1)), 0x05ac);
     assert_eq!(
-        UsbCables::disk_ports(false, false, false),
+        UsbCables::disk_ports(false, false, false, false),
         hub::MAX_PORTS - 1
     );
-    assert_eq!(UsbCables::disk_ports(true, true, false), hub::MAX_PORTS - 3);
+    assert_eq!(
+        UsbCables::disk_ports(true, true, false, false),
+        hub::MAX_PORTS - 3
+    );
 }
 
 /// A board with a USB controller on connector 1 and the native hub cabled
@@ -342,4 +346,49 @@ fn ptp_to_wire_e2e() {
             hex("02 00 00 00 00 00 00 02 31 c4 1f 00"),
         ]
     );
+}
+
+/// The guest's speaker takes the port after Bluetooth's, before the disks,
+/// so the ports the keyboard, network and Bluetooth have do not move.
+#[test]
+fn the_speaker_is_cabled_after_bluetooth_and_before_the_disks() {
+    let mut ports = attachments(false, true, true);
+    ports.audio = Some(crate::usb::audio::Audio::new());
+    assert_eq!(ports.count(), 4);
+    let speeds: Vec<Speed> = (0..ports.count()).map(|port| ports.speed(port)).collect();
+    assert_eq!(speeds, [Speed::Full, Speed::High, Speed::High, Speed::High]);
+    let mut without = attachments(false, true, true);
+    for port in 0..3 {
+        assert_eq!(vendor(ports.function(port)), vendor(without.function(port)));
+    }
+    // A UAC2 function's interface association: class 0xef, subclass 2,
+    // protocol 1.
+    let device = transfer(
+        ports.function(3),
+        setup(0x80, GET_DESCRIPTOR, 0x100, 0, 18),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(&device[4..7], &[0xef, 0x02, 0x01]);
+    assert_eq!(
+        UsbCables::disk_ports(true, true, true, false),
+        hub::MAX_PORTS - 4
+    );
+}
+
+#[test]
+fn the_speaker_is_reached_through_the_devices_and_silent_until_it_streams() {
+    let mut d = cabled(UsbCables {
+        audio: true,
+        ..UsbCables::default()
+    });
+    let status = d.audio_status().expect("a speaker is cabled");
+    assert_eq!(status.bits, 0);
+    assert!(!d.audio_streaming());
+    let mut frames = [[0; 2]; 8];
+    assert_eq!(d.audio_take(&mut frames), 0);
+    let mut bare = cabled(UsbCables::default());
+    assert_eq!(bare.audio_status(), None);
+    assert!(!bare.audio_streaming());
+    assert_eq!(bare.audio_take(&mut frames), 0);
 }

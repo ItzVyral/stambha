@@ -105,3 +105,24 @@ fn a_controller_that_does_not_answer_is_refused() {
     function.config().words[1] = u32::MAX;
     assert!(enable_memory(&mut function, &Waits).is_err());
 }
+
+/// A configuration default with `device` and `connection` in their fields.
+fn pin(device: u32, connection: u32) -> hda::PinConfiguration {
+    hda::PinConfiguration {
+        raw: connection << 30 | device << 20 | 0x1 << 4,
+    }
+}
+
+/// A desktop Realtek's rear line-out (green) takes the guest's audio before
+/// its front headphone jack; a laptop's speakers come before its jack.
+#[test]
+fn the_guest_s_audio_plays_on_a_line_out_then_a_speaker_then_a_headphone() {
+    let line_out = pin(0, 0);
+    let speaker = pin(1, 2);
+    let headphone = pin(2, 0);
+    assert!(output_rank(line_out) < output_rank(speaker));
+    assert!(output_rank(speaker) < output_rank(headphone));
+    // A line-out firmware calls both a jack and fixed ranks after a jack.
+    assert!(output_rank(pin(0, 3)) > output_rank(line_out));
+    assert!(output_rank(pin(0, 3)) < output_rank(speaker));
+}

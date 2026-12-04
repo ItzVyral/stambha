@@ -404,6 +404,60 @@ impl<R: Registers, T: Timer> Controller<R, T> {
         Ok(())
     }
 
+    /// Write PCM into a running analog playback ring from `offset`, going on
+    /// at the ring's start past its end, for an owner that keeps fresh PCM
+    /// ahead of the controller as it plays (a guest's audio output).
+    ///
+    /// The owner keeps its span ahead of the controller's position: a span
+    /// that holds the position now is refused as `PlaybackUnderrun`, with
+    /// nothing written, so the bytes the controller reads next are never
+    /// rewritten under it. Words are written one by one with volatile
+    /// stores into the coherent ring, as `refill_hdmi_period` writes, never
+    /// through a slice over RAM the device reads. An HDMI stream has its own
+    /// refill and is refused here.
+    pub fn write_running_pcm(
+        &mut self,
+        id: StreamId,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        self.minimum_guard()?;
+        let stream = self.stream(id)?;
+        if !stream.running {
+            return Err(Error::StreamStopped);
+        }
+        if stream.direction != Direction::Playback || self.hdmi_stream_port(id).is_some() {
+            return Err(Error::InvalidStream);
+        }
+        let ring = stream.buffer.len();
+        if offset >= ring
+            || bytes.len() > ring
+            || !offset.is_multiple_of(4)
+            || !bytes.len().is_multiple_of(4)
+        {
+            return Err(Error::InvalidBuffer);
+        }
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let position = self.position(id)? as usize % ring;
+        // The span's distance to the position, both from `offset`.
+        let ahead = (position + ring - offset) % ring;
+        if ahead < bytes.len() {
+            return Err(Error::PlaybackUnderrun);
+        }
+        let buffer = &mut self.streams[usize::from(id.descriptor_index())]
+            .as_mut()
+            .ok_or(Error::InvalidStream)?
+            .buffer;
+        for (index, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            let at = (offset + index * 4) % ring;
+            buffer.write(at, u32::from_le_bytes(*word).to_le());
+        }
+        fence(Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Fill a stopped capture ring with a known byte before starting DMA.
     /// This supports buffer sanitization and detecting device writes.
     pub fn fill_capture(&mut self, id: StreamId, value: u8) -> Result<(), Error> {

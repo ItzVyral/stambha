@@ -89,6 +89,10 @@ pub(super) struct Record {
     /// Every choice times the engine (`--profile`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) profile: bool,
+    /// Every choice gives macOS a speaker played on the PC's HD Audio
+    /// (`--guest-audio`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) guest_audio: bool,
     /// Where installs read the restore image; streamed when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) install_image: Option<InstallImage>,
@@ -231,6 +235,7 @@ impl Record {
             .map(|bundle| bundle.processors)
             .find(|&processors| processors != 0);
         system.profile = self.profile;
+        system.guest_audio = self.guest_audio;
         // The key file is `--wifi`'s default one.
         system.ssid = self.wifi.as_ref().map(|network| network.ssid.clone());
         system.wifi_country = self

@@ -1061,6 +1061,7 @@ fn run_guest(boot: Boot<'_>, mut host: OpenedHost, mut storage: Storage) -> ! {
                 mut host_input,
                 host_usb,
                 host_bluetooth,
+                host_audio,
                 host_network,
                 usb_disks,
                 guest_network,
@@ -1216,6 +1217,7 @@ fn run_guest(boot: Boot<'_>, mut host: OpenedHost, mut storage: Storage) -> ! {
             usb_disks,
             guest_mac: guest_network.as_ref().map(network::GuestNetwork::mac),
             guest_bluetooth: host_bluetooth.as_ref().map(bluetooth::HostBluetooth::kind),
+            guest_audio: host_audio.is_some(),
             // As the disk-port count below reads it: only with host input.
             guest_trackpad: options
                 .guest_trackpad()
@@ -1304,6 +1306,7 @@ fn run_guest(boot: Boot<'_>, mut host: OpenedHost, mut storage: Storage) -> ! {
                 host_input,
                 host_usb,
                 host_bluetooth,
+                host_audio,
                 guest_network,
                 host_nor,
                 host_disks,
@@ -1842,6 +1845,8 @@ struct Placement<'a> {
     usb_disks: Vec<alloc::boxed::Box<dyn stela_drivers::block::BlockDevice>>,
     guest_mac: Option<stela_drivers::net::Mac>,
     guest_bluetooth: Option<stela_soc::machine::UsbBluetooth>,
+    /// A speaker for the guest, played on the host's audio controller.
+    guest_audio: bool,
     guest_trackpad: Option<stela_soc::usb::trackpad::Config>,
 }
 
@@ -1981,6 +1986,7 @@ fn place_devices(
                 disks: placement.usb_disks,
                 network: placement.guest_mac,
                 bluetooth: placement.guest_bluetooth,
+                audio: placement.guest_audio,
                 system_control: options.lid_sleep,
                 trackpad: placement.guest_trackpad,
             },
@@ -3401,6 +3407,7 @@ struct HostDevices {
     host_input: Option<input::HostInput>,
     host_usb: Option<usb::HostUsb>,
     host_bluetooth: Option<bluetooth::HostBluetooth>,
+    host_audio: Option<super::audio::HostAudio>,
     host_network: Option<Result<network::Shared>>,
     usb_disks: Vec<alloc::boxed::Box<dyn stela_drivers::block::BlockDevice>>,
     guest_network: Option<network::GuestNetwork>,
@@ -3437,6 +3444,7 @@ fn take_laptop_features(
             <= stela_soc::machine::UsbCables::disk_ports(
                 options.guest_network,
                 options.input,
+                options.guest_audio,
                 true,
             ),
     };
@@ -3475,6 +3483,7 @@ fn start_devices(
     let mut fdr_device = None;
     let mut host_usb = None;
     let mut host_bluetooth: Option<bluetooth::HostBluetooth> = None;
+    let mut host_audio: Option<super::audio::HostAudio> = None;
     let (services, medium, preboot, host_input, host_network, usb_disks, guest_network, host_disks) =
         if targets.is_empty()
             && options.install_source.is_none()
@@ -3537,6 +3546,7 @@ fn start_devices(
                 stela_soc::machine::UsbCables::disk_ports(
                     options.guest_network,
                     options.input,
+                    options.guest_audio,
                     options.guest_trackpad().is_some(),
                 )
                 .saturating_sub(owned_usb.len())
@@ -3625,6 +3635,7 @@ fn start_devices(
                 gpu_ports,
                 usb,
                 bluetooth: host_controller,
+                audio: audio_hosts,
                 usb_disks,
                 disks,
                 power,
@@ -3752,6 +3763,32 @@ fn start_devices(
             // which says so once, or lends it with `--bluetooth-lend`).
             host_bluetooth =
                 bluetooth::HostBluetooth::guest(host_controller, options, handoff.root);
+            // The guest's speaker, asked for with `--guest-audio`, plays on
+            // the first host audio controller whose codec started. Without
+            // it every controller stays attached and idle for the boot.
+            host_audio = match options.guest_audio {
+                true => {
+                    let port_free = usb_disks.len()
+                        <= stela_soc::machine::UsbCables::disk_ports(
+                            options.guest_network,
+                            options.input,
+                            true,
+                            options.guest_trackpad().is_some(),
+                        );
+                    match stela_boot_core::guest_audio::refusal(options.input, port_free) {
+                        Some(line) => {
+                            output::arguments(format_args!("{line}"));
+                            Vec::leak(audio_hosts);
+                            None
+                        }
+                        None => super::audio::HostAudio::first(audio_hosts, handoff.root),
+                    }
+                }
+                false => {
+                    Vec::leak(audio_hosts);
+                    None
+                }
+            };
             // With no adapter started, the screen names each one found and
             // why it stayed off, before the steps that need one say so.
             if links.devices.is_empty() && (wants_network || options.guest_network) {
@@ -3870,6 +3907,7 @@ fn start_devices(
         host_input,
         host_usb,
         host_bluetooth,
+        host_audio,
         host_network,
         usb_disks,
         guest_network,
