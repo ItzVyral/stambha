@@ -624,7 +624,13 @@ pub(crate) struct Settings {
     profile: Option<bool>,
     /// Play macOS's sound on this PC's built-in audio (HD Audio), through a
     /// USB speaker macOS sees (experimental)
-    #[arg(long, value_name = "on|off", value_parser = clap::builder::BoolishValueParser::new(), verbatim_doc_comment)]
+    #[arg(
+        long,
+        value_name = "on|off",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        help = "Play macOS's sound here (experimental)",
+        verbatim_doc_comment
+    )]
     audio: Option<bool>,
 }
 
