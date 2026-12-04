@@ -629,6 +629,7 @@ pub(crate) struct Settings {
         value_name = "on|off",
         value_parser = clap::builder::BoolishValueParser::new(),
         help = "Play macOS's sound here (experimental)",
+        hide_possible_values = true,
         verbatim_doc_comment
     )]
     audio: Option<bool>,
