@@ -60,7 +60,7 @@ jobs:
           - system: windows
             os: windows-2025
           - system: macos
-            os: macos-15
+            os: macos-15-intel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
